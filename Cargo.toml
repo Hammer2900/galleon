@@ -1,0 +1,52 @@
+[package]
+name    = "torrent-bot"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "torrent-bot"
+path = "src/main.rs"
+
+[profile.release]
+opt-level     = 3
+lto           = true
+codegen-units = 1
+strip         = true
+
+[dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Telegram bot
+teloxide = { version = "0.13", features = ["macros"] }
+
+# Торрент-клиент
+librqbit = { version = "8" }
+
+# SQLite — async пул соединений (WAL + параллельные читатели)
+sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "macros"] }
+
+# Lock-free concurrent hashmap для handles
+dashmap = "6"
+
+# Сериализация
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Ошибки
+anyhow = "1"
+
+# Логирование
+tracing            = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# HTTP для скачивания .torrent по URL
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+
+# Разбор .torrent-файлов
+lava_torrent = "0.9"
+
+futures = "0.3"
+bytes   = "1"
+hex     = "0.4"
+chrono = { version = "0.4", features = ["clock"] }

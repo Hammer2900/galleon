@@ -1,0 +1,18 @@
+version: '3.8'
+
+services:
+  galleon:
+    build: .
+    container_name: galleon-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./downloads:/app/downloads
+      - ./torrents.db:/app/torrents.db
+      - ./.env:/app/.env
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
