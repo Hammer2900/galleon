@@ -1,6 +1,31 @@
-/target
-.env
+# Rust build artifacts
+/target/
+
+# Cargo lock (keep if binary crate, remove if library)
+# Cargo.lock  # <- залиш закоментованим для бінарного крейту
+
+# SQLite database files
 *.db
 *.db-shm
 *.db-wal
-/downloads
+
+# Downloaded torrents / data directories
+/downloads/*
+!/downloads/stub
+
+# Migrations stubs (якщо є реальні файли міграцій — прибери /migrations з цього списку)
+/migrations/*
+!/migrations/stub
+
+# Environment / secrets
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.iml

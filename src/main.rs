@@ -1603,6 +1603,19 @@ async fn main() -> Result<()> {
         .init();
 
     let cfg = Arc::new(Config::from_env());
+
+    info!("╔══════════════════════════════════════════════╗");
+    info!("║         torrent-bot  starting up             ║");
+    info!("╠══════════════════════════════════════════════╣");
+    info!("║ allowed_users   : {:?}", cfg.allowed_users);
+    info!("║ download_dir    : {}", cfg.download_dir.display());
+    info!("║ db_path         : {}", cfg.db_path);
+    info!("║ update_interval : {}s", cfg.update_interval.as_secs());
+    info!("║ magnet_timeout  : {}s", cfg.magnet_timeout.as_secs());
+    info!("║ list_page_size  : {}", cfg.list_page_size);
+    info!("║ file_manager    : {}", cfg.file_manager);
+    info!("╚══════════════════════════════════════════════╝");
+
     let db  = Db::new(&cfg.db_path).await?;
 
     info!("Инициализация torrent-движка...");
@@ -1618,6 +1631,15 @@ async fn main() -> Result<()> {
     };
 
     let bot = Bot::new(&cfg.bot_token);
+    match bot.get_me().await {
+            Ok(me) => info!(
+                "✅ Подключились к боту: @{} (id: {}, name: {})",
+                me.username(),
+                me.id,
+                me.full_name(),
+            ),
+            Err(e) => error!("❌ Не удалось получить инфо о боте: {}", e),
+        }
     info!("Бот запущен.");
 
     {
