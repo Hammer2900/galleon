@@ -21,22 +21,19 @@ use std::{
 
 use anyhow::{anyhow, Context, Result};
 use bytes::Bytes;
+use chrono;
 use dashmap::DashMap;
 use lava_torrent::torrent::v1::Torrent as LavaTorrent;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, ManagedTorrent,
-    Session as TorrentSession,
-    api::TorrentIdOrHash,
+    api::TorrentIdOrHash, AddTorrent, AddTorrentOptions, ManagedTorrent, Session as TorrentSession,
 };
-use sqlx::{Row as SqlRow, SqlitePool, sqlite::SqlitePoolOptions};
+use sqlx::{sqlite::SqlitePoolOptions, Row as SqlRow, SqlitePool};
 use teloxide::{
     net::Download,
     prelude::*,
     types::{InlineKeyboardButton, InlineKeyboardMarkup, ParseMode},
 };
 use tracing::{error, info, warn};
-use chrono;
-
 
 // ═══════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -44,22 +41,21 @@ use chrono;
 
 #[derive(Clone)]
 struct Config {
-    bot_token:       String,
-    allowed_users:   Vec<i64>,
-    download_dir:    PathBuf,
-    db_path:         String,
+    bot_token: String,
+    allowed_users: Vec<i64>,
+    download_dir: PathBuf,
+    db_path: String,
     update_interval: Duration,
-    magnet_timeout:  Duration,
-    list_page_size:  usize,
+    magnet_timeout: Duration,
+    list_page_size: usize,
     files_page_size: usize,
-    file_manager:    String,  // FILE_MANAGER env, default "pcmanfm"
+    file_manager: String, // FILE_MANAGER env, default "pcmanfm"
 }
 
 impl Config {
     fn from_env() -> Self {
         Self {
-            bot_token: std::env::var("TELEGRAM_BOT_TOKEN")
-                .expect("Задайте TELEGRAM_BOT_TOKEN"),
+            bot_token: std::env::var("TELEGRAM_BOT_TOKEN").expect("Задайте TELEGRAM_BOT_TOKEN"),
             allowed_users: std::env::var("ALLOWED_USERS")
                 .unwrap_or_else(|_| "54349629".into())
                 .split(',')
@@ -68,14 +64,12 @@ impl Config {
             download_dir: PathBuf::from(
                 std::env::var("DOWNLOAD_DIR").unwrap_or_else(|_| "./downloads".into()),
             ),
-            db_path: std::env::var("DB_PATH")
-                .unwrap_or_else(|_| "torrents.db".into()),
+            db_path: std::env::var("DB_PATH").unwrap_or_else(|_| "torrents.db".into()),
             update_interval: Duration::from_secs(3),
-            magnet_timeout:  Duration::from_secs(90),
-            list_page_size:  15,
+            magnet_timeout: Duration::from_secs(90),
+            list_page_size: 15,
             files_page_size: 20,
-            file_manager: std::env::var("FILE_MANAGER")
-                .unwrap_or_else(|_| "pcmanfm".into()),
+            file_manager: std::env::var("FILE_MANAGER").unwrap_or_else(|_| "pcmanfm".into()),
         }
     }
 }
@@ -198,10 +192,10 @@ impl Db {
 
     async fn upsert_torrent(
         &self,
-        info_hash:    &str,
-        name:         &str,
-        magnet:       Option<&str>,
-        save_path:    &str,
+        info_hash: &str,
+        name: &str,
+        magnet: Option<&str>,
+        save_path: &str,
         torrent_data: Option<&[u8]>,
     ) -> Result<i64> {
         let now = unix_now();
@@ -210,8 +204,12 @@ impl Db {
              (info_hash, name, added_at, save_path, magnet, status, torrent_data)
              VALUES (?, ?, ?, ?, ?, 'active', ?)",
         )
-        .bind(info_hash).bind(name).bind(now)
-        .bind(save_path).bind(magnet).bind(torrent_data)
+        .bind(info_hash)
+        .bind(name)
+        .bind(now)
+        .bind(save_path)
+        .bind(magnet)
+        .bind(torrent_data)
         .execute(&self.pool)
         .await?;
 
@@ -225,25 +223,32 @@ impl Db {
 
     async fn update_meta(&self, info_hash: &str, name: &str, size: i64) {
         sqlx::query("UPDATE torrents SET name = ?, size = ? WHERE info_hash = ?")
-            .bind(name).bind(size).bind(info_hash)
-            .execute(&self.pool).await.ok();
+            .bind(name)
+            .bind(size)
+            .bind(info_hash)
+            .execute(&self.pool)
+            .await
+            .ok();
     }
 
     async fn set_status(&self, info_hash: &str, status: &str) {
         let ts: Option<i64> = (status == "done").then(unix_now);
-        sqlx::query(
-            "UPDATE torrents SET status = ?, finished_at = ? WHERE info_hash = ?",
-        )
-        .bind(status).bind(ts).bind(info_hash)
-        .execute(&self.pool).await.ok();
+        sqlx::query("UPDATE torrents SET status = ?, finished_at = ? WHERE info_hash = ?")
+            .bind(status)
+            .bind(ts)
+            .bind(info_hash)
+            .execute(&self.pool)
+            .await
+            .ok();
     }
 
     async fn set_error(&self, info_hash: &str, err: &str) {
-        sqlx::query(
-            "UPDATE torrents SET status = 'error', error = ? WHERE info_hash = ?",
-        )
-        .bind(err).bind(info_hash)
-        .execute(&self.pool).await.ok();
+        sqlx::query("UPDATE torrents SET status = 'error', error = ? WHERE info_hash = ?")
+            .bind(err)
+            .bind(info_hash)
+            .execute(&self.pool)
+            .await
+            .ok();
     }
 
     async fn get_torrent(&self, info_hash: &str) -> Option<TorrentRow> {
@@ -295,8 +300,10 @@ impl Db {
                 "INSERT INTO torrent_files(torrent_id, idx, path, size, selected)
                  VALUES (?, ?, ?, ?, 0)",
             )
-            .bind(torrent_id).bind(f.idx as i64)
-            .bind(&f.path).bind(f.size as i64)
+            .bind(torrent_id)
+            .bind(f.idx as i64)
+            .bind(&f.path)
+            .bind(f.size as i64)
             .execute(&self.pool)
             .await
             .ok();
@@ -325,7 +332,8 @@ impl Db {
                 "UPDATE torrent_files SET selected = 1
                  WHERE torrent_id = ? AND idx = ?",
             )
-            .bind(torrent_id).bind(idx as i64)
+            .bind(torrent_id)
+            .bind(idx as i64)
             .execute(&self.pool)
             .await
             .ok();
@@ -345,25 +353,33 @@ impl Db {
 
     /// Добавляет bytes к счётчику дня (kind = "dl" или "ul")
     async fn add_traffic(&self, kind: &str, bytes: i64) {
-        if bytes <= 0 { return; }
+        if bytes <= 0 {
+            return;
+        }
         let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
         sqlx::query(
             "INSERT INTO traffic_stats(day, kind, bytes) VALUES(?, ?, ?)
-             ON CONFLICT(day, kind) DO UPDATE SET bytes = bytes + excluded.bytes"
+             ON CONFLICT(day, kind) DO UPDATE SET bytes = bytes + excluded.bytes",
         )
-        .bind(&day).bind(kind).bind(bytes)
-        .execute(&self.pool).await.ok();
+        .bind(&day)
+        .bind(kind)
+        .bind(bytes)
+        .execute(&self.pool)
+        .await
+        .ok();
     }
 
     /// Суммирует трафик за последние N дней (kind = "dl"/"ul")
     async fn sum_traffic(&self, kind: &str, days: i64) -> i64 {
         let since = (chrono::Utc::now() - chrono::Duration::days(days))
-            .format("%Y-%m-%d").to_string();
+            .format("%Y-%m-%d")
+            .to_string();
         sqlx::query(
             "SELECT COALESCE(SUM(bytes),0) FROM traffic_stats
-             WHERE kind = ? AND day >= ?"
+             WHERE kind = ? AND day >= ?",
         )
-        .bind(kind).bind(since)
+        .bind(kind)
+        .bind(since)
         .fetch_one(&self.pool)
         .await
         .map(|r| r.get::<i64, _>(0))
@@ -376,53 +392,58 @@ impl Db {
         let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
         sqlx::query(
             "INSERT INTO stranger_log(day, count) VALUES(?, 1)
-             ON CONFLICT(day) DO UPDATE SET count = count + 1"
+             ON CONFLICT(day) DO UPDATE SET count = count + 1",
         )
         .bind(&day)
-        .execute(&self.pool).await.ok();
+        .execute(&self.pool)
+        .await
+        .ok();
     }
 
     /// Возвращает Vec<(day, count)> за последние N дней, новые первые
     async fn stranger_stats(&self, days: i64) -> Vec<(String, i64)> {
         let since = (chrono::Utc::now() - chrono::Duration::days(days))
-            .format("%Y-%m-%d").to_string();
-        sqlx::query(
-            "SELECT day, count FROM stranger_log WHERE day >= ? ORDER BY day DESC"
-        )
-        .bind(since)
-        .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1)))
-        .collect()
+            .format("%Y-%m-%d")
+            .to_string();
+        sqlx::query("SELECT day, count FROM stranger_log WHERE day >= ? ORDER BY day DESC")
+            .bind(since)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1)))
+            .collect()
     }
 
     // ── torrent traffic ───────────────────────────────────────────────────
 
     async fn update_torrent_traffic(&self, info_hash: &str, dl: i64, ul: i64) {
-        if dl <= 0 && ul <= 0 { return; }
+        if dl <= 0 && ul <= 0 {
+            return;
+        }
         sqlx::query(
             "UPDATE torrents SET
                downloaded_bytes = downloaded_bytes + ?,
                uploaded_bytes   = uploaded_bytes   + ?
-             WHERE info_hash = ?"
+             WHERE info_hash = ?",
         )
-        .bind(dl).bind(ul).bind(info_hash)
-        .execute(&self.pool).await.ok();
+        .bind(dl)
+        .bind(ul)
+        .bind(info_hash)
+        .execute(&self.pool)
+        .await
+        .ok();
     }
 
     async fn get_torrent_traffic(&self, info_hash: &str) -> (i64, i64) {
-        sqlx::query(
-            "SELECT downloaded_bytes, uploaded_bytes FROM torrents WHERE info_hash = ?"
-        )
-        .bind(info_hash)
-        .fetch_optional(&self.pool)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| (r.get::<i64, _>(0), r.get::<i64, _>(1)))
-        .unwrap_or((0, 0))
+        sqlx::query("SELECT downloaded_bytes, uploaded_bytes FROM torrents WHERE info_hash = ?")
+            .bind(info_hash)
+            .fetch_optional(&self.pool)
+            .await
+            .ok()
+            .flatten()
+            .map(|r| (r.get::<i64, _>(0), r.get::<i64, _>(1)))
+            .unwrap_or((0, 0))
     }
 
     // ── torrent stats summary ─────────────────────────────────────────────
@@ -430,7 +451,7 @@ impl Db {
     async fn torrent_counts(&self) -> (i64, i64, i64) {
         // returns (done, active, error)
         let rows = sqlx::query(
-            "SELECT status, COUNT(*) FROM torrents WHERE status != 'removed' GROUP BY status"
+            "SELECT status, COUNT(*) FROM torrents WHERE status != 'removed' GROUP BY status",
         )
         .fetch_all(&self.pool)
         .await
@@ -440,9 +461,9 @@ impl Db {
             let status: String = r.get(0);
             let cnt: i64 = r.get(1);
             match status.as_str() {
-                "done"   => done   = cnt,
+                "done" => done = cnt,
                 "active" => active = cnt,
-                "error"  => error  = cnt,
+                "error" => error = cnt,
                 _ => {}
             }
         }
@@ -452,11 +473,15 @@ impl Db {
     async fn clear_removed(&self) {
         sqlx::query(
             "DELETE FROM torrent_files WHERE torrent_id IN
-             (SELECT id FROM torrents WHERE status = 'removed')"
+             (SELECT id FROM torrents WHERE status = 'removed')",
         )
-        .execute(&self.pool).await.ok();
+        .execute(&self.pool)
+        .await
+        .ok();
         sqlx::query("DELETE FROM torrents WHERE status = 'removed'")
-            .execute(&self.pool).await.ok();
+            .execute(&self.pool)
+            .await
+            .ok();
     }
 }
 
@@ -464,38 +489,44 @@ impl Db {
 
 #[derive(Clone, Debug, sqlx::FromRow)]
 struct TorrentRow {
-    id:          i64,
-    info_hash:   String,
-    name:        Option<String>,
-    size:        i64,
-    status:      String,
-    added_at:    i64,
+    id: i64,
+    info_hash: String,
+    name: Option<String>,
+    size: i64,
+    status: String,
+    added_at: i64,
     finished_at: Option<i64>,
-    save_path:   Option<String>,
-    magnet:      Option<String>,
-    error:       Option<String>,
+    save_path: Option<String>,
+    magnet: Option<String>,
+    error: Option<String>,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
 struct DbFile {
-    id:         i64,
+    id: i64,
     torrent_id: i64,
     #[sqlx(rename = "idx")]
-    idx:        i64,   // sqlx читает как i64, преобразуем в usize при использовании
-    path:       String,
-    size:       i64,
-    selected:   i64,   // 0/1
+    idx: i64, // sqlx читает как i64, преобразуем в usize при использовании
+    path: String,
+    size: i64,
+    selected: i64, // 0/1
 }
 
 impl DbFile {
-    fn idx_usize(&self)  -> usize { self.idx as usize }
-    fn size_u64(&self)   -> u64   { self.size as u64 }
-    fn is_selected(&self) -> bool  { self.selected != 0 }
+    fn idx_usize(&self) -> usize {
+        self.idx as usize
+    }
+    fn size_u64(&self) -> u64 {
+        self.size as u64
+    }
+    fn is_selected(&self) -> bool {
+        self.selected != 0
+    }
 }
 
 #[derive(Clone, Debug)]
 struct FileInfo {
-    idx:  usize,
+    idx: usize,
     path: String,
     size: u64,
 }
@@ -506,14 +537,14 @@ struct FileInfo {
 
 #[derive(Clone, Debug)]
 struct LiveStats {
-    progress:  f64,
-    dl_rate:   f64,
-    ul_rate:   f64,
-    peers:     u32,
-    eta_secs:  i64,
-    paused:    bool,
-    is_seed:   bool,
-    has_meta:  bool,
+    progress: f64,
+    dl_rate: f64,
+    ul_rate: f64,
+    peers: u32,
+    eta_secs: i64,
+    paused: bool,
+    is_seed: bool,
+    has_meta: bool,
     state_str: String,
 }
 
@@ -524,8 +555,8 @@ type HandleMap = Arc<DashMap<String, ManagedTorrentHandle>>;
 struct Engine {
     session: Arc<TorrentSession>,
     handles: HandleMap,
-    db:      Db,
-    cfg:     Arc<Config>,
+    db: Db,
+    cfg: Arc<Config>,
 }
 
 fn ih_from_handle(h: &ManagedTorrent) -> String {
@@ -534,8 +565,7 @@ fn ih_from_handle(h: &ManagedTorrent) -> String {
 
 impl Engine {
     async fn new(db: Db, cfg: Arc<Config>) -> Result<Arc<Self>> {
-        std::fs::create_dir_all(&cfg.download_dir)
-            .context("не удалось создать download_dir")?;
+        std::fs::create_dir_all(&cfg.download_dir).context("не удалось создать download_dir")?;
         let session = TorrentSession::new(cfg.download_dir.clone())
             .await
             .context("не удалось создать librqbit-сессию")?;
@@ -552,59 +582,86 @@ impl Engine {
     // ── добавление ───────────────────────────────────────────────────────
 
     pub async fn add_magnet(&self, magnet: &str) -> Result<String> {
-        let handle: ManagedTorrentHandle = self.session
+        let handle: ManagedTorrentHandle = self
+            .session
             .add_torrent(
                 AddTorrent::from_url(magnet),
-                Some(AddTorrentOptions { paused: true, ..Default::default() }),
+                Some(AddTorrentOptions {
+                    paused: true,
+                    ..Default::default()
+                }),
             )
-            .await.context("ошибка add_torrent (magnet)")?
-            .into_handle().ok_or_else(|| anyhow!("ListOnly"))?;
+            .await
+            .context("ошибка add_torrent (magnet)")?
+            .into_handle()
+            .ok_or_else(|| anyhow!("ListOnly"))?;
         let ih = ih_from_handle(&handle);
-        self.db.upsert_torrent(
-            &ih, &magnet[..magnet.len().min(60)],
-            Some(magnet),
-            self.cfg.download_dir.to_str().unwrap_or("."),
-            None,
-        ).await?;
+        self.db
+            .upsert_torrent(
+                &ih,
+                &magnet[..magnet.len().min(60)],
+                Some(magnet),
+                self.cfg.download_dir.to_str().unwrap_or("."),
+                None,
+            )
+            .await?;
         self.handles.insert(ih.clone(), handle);
         Ok(ih)
     }
 
     pub async fn add_torrent_bytes(&self, data: &[u8]) -> Result<String> {
-        let lava = LavaTorrent::read_from_bytes(data)
-            .context("не удалось разобрать .torrent")?;
+        let lava = LavaTorrent::read_from_bytes(data).context("не удалось разобрать .torrent")?;
         let name = lava.name.clone();
         let total_size: i64 = if lava.length > 0 {
             lava.length
         } else {
-            lava.files.as_ref()
+            lava.files
+                .as_ref()
                 .map(|fs| fs.iter().map(|f| f.length).sum())
                 .unwrap_or(0)
         };
         let files: Vec<FileInfo> = if let Some(fs) = &lava.files {
-            fs.iter().enumerate().map(|(i, f)| FileInfo {
-                idx:  i,
-                path: f.path.to_string_lossy().to_string(),
-                size: f.length as u64,
-            }).collect()
+            fs.iter()
+                .enumerate()
+                .map(|(i, f)| FileInfo {
+                    idx: i,
+                    path: f.path.to_string_lossy().to_string(),
+                    size: f.length as u64,
+                })
+                .collect()
         } else {
-            vec![FileInfo { idx: 0, path: name.clone(), size: total_size as u64 }]
+            vec![FileInfo {
+                idx: 0,
+                path: name.clone(),
+                size: total_size as u64,
+            }]
         };
 
-        let handle: ManagedTorrentHandle = self.session
+        let handle: ManagedTorrentHandle = self
+            .session
             .add_torrent(
                 AddTorrent::from_bytes(Bytes::copy_from_slice(data)),
-                Some(AddTorrentOptions { paused: true, ..Default::default() }),
+                Some(AddTorrentOptions {
+                    paused: true,
+                    ..Default::default()
+                }),
             )
-            .await.context("ошибка add_torrent (bytes)")?
-            .into_handle().ok_or_else(|| anyhow!("ListOnly"))?;
+            .await
+            .context("ошибка add_torrent (bytes)")?
+            .into_handle()
+            .ok_or_else(|| anyhow!("ListOnly"))?;
 
         let ih = ih_from_handle(&handle);
-        let db_id = self.db.upsert_torrent(
-            &ih, &name, None,
-            self.cfg.download_dir.to_str().unwrap_or("."),
-            Some(data),
-        ).await?;
+        let db_id = self
+            .db
+            .upsert_torrent(
+                &ih,
+                &name,
+                None,
+                self.cfg.download_dir.to_str().unwrap_or("."),
+                Some(data),
+            )
+            .await?;
         self.db.update_meta(&ih, &name, total_size).await;
         self.db.store_files(db_id, &files).await;
         self.handles.insert(ih.clone(), handle);
@@ -624,38 +681,44 @@ impl Engine {
     pub fn all_live_stats(&self) -> HashMap<String, LiveStats> {
         self.handles
             .iter()
-            .filter_map(|e| {
-                Self::stats_from_handle(e.value()).map(|s| (e.key().clone(), s))
-            })
+            .filter_map(|e| Self::stats_from_handle(e.value()).map(|s| (e.key().clone(), s)))
             .collect()
     }
 
     fn stats_from_handle(handle: &ManagedTorrent) -> Option<LiveStats> {
         let st = handle.stats();
-        let (dl, ul, peers) = st.live.as_ref().map(|live| {
-            let dl = live.download_speed.mbps * 125_000.0;
-            let ul = live.upload_speed.mbps   * 125_000.0;
-            let peers = live.snapshot.peer_stats.live as u32;
-            (dl, ul, peers)
-        }).unwrap_or((0.0, 0.0, 0));
+        let (dl, ul, peers) = st
+            .live
+            .as_ref()
+            .map(|live| {
+                let dl = live.download_speed.mbps * 125_000.0;
+                let ul = live.upload_speed.mbps * 125_000.0;
+                let peers = live.snapshot.peer_stats.live as u32;
+                (dl, ul, peers)
+            })
+            .unwrap_or((0.0, 0.0, 0));
 
         let progress = if st.total_bytes > 0 {
             st.progress_bytes as f64 / st.total_bytes as f64
-        } else { 0.0 };
+        } else {
+            0.0
+        };
 
         let eta_secs = if dl > 512.0 && st.total_bytes > st.progress_bytes {
             ((st.total_bytes - st.progress_bytes) as f64 / dl) as i64
-        } else { -1 };
+        } else {
+            -1
+        };
 
         Some(LiveStats {
             progress,
-            dl_rate:  dl,
-            ul_rate:  ul,
+            dl_rate: dl,
+            ul_rate: ul,
             peers,
             eta_secs,
-            paused:    handle.is_paused(),
-            is_seed:   progress >= 1.0,
-            has_meta:  st.total_bytes > 0,
+            paused: handle.is_paused(),
+            is_seed: progress >= 1.0,
+            has_meta: st.total_bytes > 0,
             state_str: format!("{:?}", st.state),
         })
     }
@@ -674,14 +737,17 @@ impl Engine {
         }
     }
 
-    pub async fn apply_file_selection(
-        &self, ih: &str, selected: &HashSet<usize>,
-    ) -> Result<()> {
-        let row = self.db.get_torrent(ih).await
+    pub async fn apply_file_selection(&self, ih: &str, selected: &HashSet<usize>) -> Result<()> {
+        let row = self
+            .db
+            .get_torrent(ih)
+            .await
             .ok_or_else(|| anyhow!("торрент не найден в БД"))?;
         self.db.set_files_selected(row.id, selected).await;
         if let Some(h) = self.handles.get(ih) {
-            self.session.update_only_files(&*h, selected).await
+            self.session
+                .update_only_files(&*h, selected)
+                .await
                 .context("ошибка update_only_files")?;
             self.session.unpause(&*h).await.ok();
         }
@@ -699,18 +765,28 @@ impl Engine {
     // ── восстановление ───────────────────────────────────────────────────
 
     async fn restore_from_db(&self) {
-        let rows: Vec<_> = self.db.list_torrents().await
-            .into_iter().filter(|r| r.status == "active").collect();
+        let rows: Vec<_> = self
+            .db
+            .list_torrents()
+            .await
+            .into_iter()
+            .filter(|r| r.status == "active")
+            .collect();
 
         for row in rows {
-            let files   = self.db.get_files(row.id).await;
-            let selected: Vec<usize> = files.iter()
-                .filter(|f| f.is_selected()).map(|f| f.idx_usize()).collect();
+            let files = self.db.get_files(row.id).await;
+            let selected: Vec<usize> = files
+                .iter()
+                .filter(|f| f.is_selected())
+                .map(|f| f.idx_usize())
+                .collect();
 
             let source = if let Some(ref m) = row.magnet {
                 Some(AddTorrent::from_url(m.as_str()))
             } else {
-                self.db.get_torrent_data(&row.info_hash).await
+                self.db
+                    .get_torrent_data(&row.info_hash)
+                    .await
                     .map(|d| AddTorrent::from_bytes(Bytes::from(d)))
             };
 
@@ -719,18 +795,31 @@ impl Engine {
                 continue;
             };
 
-            match self.session.add_torrent(source, Some(AddTorrentOptions {
-                only_files: if selected.is_empty() { None } else { Some(selected) },
-                paused: false, overwrite: true, ..Default::default()
-            })).await {
-                Ok(resp) => if let Some(h) = resp.into_handle() {
-                    let ih = ih_from_handle(&h);
-                    info!("Восстановлен: {}", &ih[..12.min(ih.len())]);
-                    self.handles.insert(ih, h);
-                },
-                Err(e) => error!(
-                    "Ошибка восстановления {}: {}", &row.info_hash[..12], e
-                ),
+            match self
+                .session
+                .add_torrent(
+                    source,
+                    Some(AddTorrentOptions {
+                        only_files: if selected.is_empty() {
+                            None
+                        } else {
+                            Some(selected)
+                        },
+                        paused: false,
+                        overwrite: true,
+                        ..Default::default()
+                    }),
+                )
+                .await
+            {
+                Ok(resp) => {
+                    if let Some(h) = resp.into_handle() {
+                        let ih = ih_from_handle(&h);
+                        info!("Восстановлен: {}", &ih[..12.min(ih.len())]);
+                        self.handles.insert(ih, h);
+                    }
+                }
+                Err(e) => error!("Ошибка восстановления {}: {}", &row.info_hash[..12], e),
             }
         }
     }
@@ -742,19 +831,29 @@ impl Engine {
 
 fn fmt_size(b: u64) -> String {
     let mut v = b as f64;
-    for u in &["B","KB","MB","GB","TB"] {
-        if v < 1024.0 { return format!("{:.1}{}", v, u); }
+    for u in &["B", "KB", "MB", "GB", "TB"] {
+        if v < 1024.0 {
+            return format!("{:.1}{}", v, u);
+        }
         v /= 1024.0;
     }
     format!("{:.1}PB", v)
 }
-fn fmt_speed(bps: f64) -> String { format!("{}/s", fmt_size(bps as u64)) }
+fn fmt_speed(bps: f64) -> String {
+    format!("{}/s", fmt_size(bps as u64))
+}
 fn fmt_eta(secs: i64) -> String {
-    if secs < 0 { return "∞".into(); }
+    if secs < 0 {
+        return "∞".into();
+    }
     let s = secs as u64;
-    if s >= 3600 { format!("{}h{}m", s/3600, s%3600/60) }
-    else if s >= 60 { format!("{}m{}s", s/60, s%60) }
-    else { format!("{}s", s) }
+    if s >= 3600 {
+        format!("{}h{}m", s / 3600, s % 3600 / 60)
+    } else if s >= 60 {
+        format!("{}m{}s", s / 60, s % 60)
+    } else {
+        format!("{}s", s)
+    }
 }
 fn fmt_bar(p: f64, w: usize) -> String {
     let n = (p * w as f64).round() as usize;
@@ -774,23 +873,28 @@ fn fmt_progress(st: &LiveStats) -> String {
 }
 fn torrent_icon<'a>(live: Option<&LiveStats>, status: &str) -> &'a str {
     match status {
-        "done"    => "✅",
-        "error"   => "❌",
+        "done" => "✅",
+        "error" => "❌",
         "removed" => "🗑",
         _ => match live {
-            None                         => "❓",
-            Some(s) if s.paused         => "⏸",
-            Some(s) if s.is_seed        => "🌱",
-            _                           => "▶️",
+            None => "❓",
+            Some(s) if s.paused => "⏸",
+            Some(s) if s.is_seed => "🌱",
+            _ => "▶️",
         },
     }
 }
 /// Экранирование спецсимволов MarkdownV2
 fn md(s: &str) -> String {
-    s.chars().flat_map(|c| {
-        if r"_*[]()~`>#+-=|{}.!\".contains(c) { vec!['\\', c] }
-        else { vec![c] }
-    }).collect()
+    s.chars()
+        .flat_map(|c| {
+            if r"_*[]()~`>#+-=|{}.!\".contains(c) {
+                vec!['\\', c]
+            } else {
+                vec![c]
+            }
+        })
+        .collect()
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -801,9 +905,15 @@ type Row = Vec<InlineKeyboardButton>;
 fn btn(t: impl Into<String>, d: impl Into<String>) -> InlineKeyboardButton {
     InlineKeyboardButton::callback(t.into(), d.into())
 }
-fn kb(rows: Vec<Row>) -> InlineKeyboardMarkup { InlineKeyboardMarkup::new(rows) }
-fn back_kb()   -> InlineKeyboardMarkup { kb(vec![vec![btn("◀️ Список", "list")]]) }
-fn cancel_kb() -> InlineKeyboardMarkup { kb(vec![vec![btn("◀️ Отмена", "list")]]) }
+fn kb(rows: Vec<Row>) -> InlineKeyboardMarkup {
+    InlineKeyboardMarkup::new(rows)
+}
+fn back_kb() -> InlineKeyboardMarkup {
+    kb(vec![vec![btn("◀️ Список", "list")]])
+}
+fn cancel_kb() -> InlineKeyboardMarkup {
+    kb(vec![vec![btn("◀️ Отмена", "list")]])
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 // SESSION  (DashMap — нет глобального Mutex при каждом апдейте)
@@ -811,27 +921,38 @@ fn cancel_kb() -> InlineKeyboardMarkup { kb(vec![vec![btn("◀️ Отмена",
 
 #[derive(Clone, Default, PartialEq)]
 enum Screen {
-    #[default] List,
-    Torrent, Files, Add, Settings, DelConfirm, MagnetWait,
+    #[default]
+    List,
+    Torrent,
+    Files,
+    Add,
+    Settings,
+    DelConfirm,
+    MagnetWait,
 }
 impl Screen {
     fn no_auto_update(&self) -> bool {
-        matches!(self,
-            Screen::DelConfirm | Screen::Files | Screen::Add |
-            Screen::Settings   | Screen::MagnetWait)
+        matches!(
+            self,
+            Screen::DelConfirm
+                | Screen::Files
+                | Screen::Add
+                | Screen::Settings
+                | Screen::MagnetWait
+        )
     }
 }
 
 #[derive(Clone, Default)]
 struct UserState {
-    screen:       Screen,
+    screen: Screen,
     current_hash: Option<String>,
-    pinned_hash:  Option<String>,
-    msg_id:       Option<i32>,
-    selected:     HashSet<usize>,
-    files_ih:     Option<String>,
-    file_page:    usize,
-    list_page:    usize,
+    pinned_hash: Option<String>,
+    msg_id: Option<i32>,
+    selected: HashSet<usize>,
+    files_ih: Option<String>,
+    file_page: usize,
+    list_page: usize,
     magnet_added: Option<Instant>,
 }
 
@@ -851,10 +972,10 @@ fn put_sess(sessions: &Sessions, uid: i64, s: UserState) {
 
 #[derive(Clone)]
 struct AppState {
-    engine:   Arc<Engine>,
-    db:       Db,
+    engine: Arc<Engine>,
+    db: Db,
     sessions: Sessions,
-    cfg:      Arc<Config>,
+    cfg: Arc<Config>,
 }
 impl AppState {
     fn allowed(&self, uid: i64) -> bool {
@@ -867,10 +988,10 @@ impl AppState {
 // ═══════════════════════════════════════════════════════════════════════
 
 async fn send_or_edit(
-    bot:   &Bot,
-    uid:   i64,
-    sess:  &mut UserState,
-    text:  &str,
+    bot: &Bot,
+    uid: i64,
+    sess: &mut UserState,
+    text: &str,
     reply: InlineKeyboardMarkup,
 ) {
     let chat = ChatId(uid);
@@ -905,7 +1026,7 @@ async fn send_or_edit(
 async fn render_list(app: &AppState, bot: &Bot, uid: i64) {
     let mut sess = get_sess(&app.sessions, uid);
     let mut lines: Vec<String> = Vec::new();
-    let mut rows:  Vec<Row>    = Vec::new();
+    let mut rows: Vec<Row> = Vec::new();
 
     // Берём snapshot всех stats сразу — одна итерация по DashMap
     let all_stats = app.engine.all_live_stats();
@@ -913,7 +1034,7 @@ async fn render_list(app: &AppState, bot: &Bot, uid: i64) {
     // Закреплённый торрент
     if let Some(ref ph) = sess.pinned_hash.clone() {
         if let Some(pr) = app.db.get_torrent(ph).await {
-            let pst  = all_stats.get(ph);
+            let pst = all_stats.get(ph);
             let icon = torrent_icon(pst, &pr.status);
             let name = pr.name.as_deref().unwrap_or(ph);
             lines.push(format!("📌 *{}*", md(&name[..name.len().min(30)])));
@@ -921,26 +1042,37 @@ async fn render_list(app: &AppState, bot: &Bot, uid: i64) {
                 if !s.is_seed && !s.paused {
                     lines.push(md(&fmt_progress(s)));
                 } else {
-                    lines.push(format!("{} {} \\| {}",
-                        icon, md(&pr.status), md(&fmt_size(pr.size as u64))));
+                    lines.push(format!(
+                        "{} {} \\| {}",
+                        icon,
+                        md(&pr.status),
+                        md(&fmt_size(pr.size as u64))
+                    ));
                 }
             } else {
-                lines.push(format!("{} {} \\| {}",
-                    icon, md(&pr.status), md(&fmt_size(pr.size as u64))));
+                lines.push(format!(
+                    "{} {} \\| {}",
+                    icon,
+                    md(&pr.status),
+                    md(&fmt_size(pr.size as u64))
+                ));
             }
             lines.push(String::new());
-            rows.push(vec![btn("📌 Открыть закреплённый", format!("torrent:{}", ph))]);
+            rows.push(vec![btn(
+                "📌 Открыть закреплённый",
+                format!("torrent:{}", ph),
+            )]);
             rows.push(vec![btn("📌 Открепить", "unpin")]);
             lines.push("─────────────────────".into());
         }
     }
 
-    let all   = app.db.list_torrents().await;
+    let all = app.db.list_torrents().await;
     let total = all.len();
-    let ps    = app.cfg.list_page_size;
+    let ps = app.cfg.list_page_size;
     let pages = ((total + ps - 1) / ps).max(1);
     sess.list_page = sess.list_page.min(pages - 1);
-    let page_rows = &all[sess.list_page * ps .. ((sess.list_page + 1) * ps).min(total)];
+    let page_rows = &all[sess.list_page * ps..((sess.list_page + 1) * ps).min(total)];
 
     if all.is_empty() {
         lines.push("*Нет торрентов*\n_Отправьте \\.torrent файл или magnet\\-ссылку_".into());
@@ -948,11 +1080,12 @@ async fn render_list(app: &AppState, bot: &Bot, uid: i64) {
         lines.push(format!("*📋 Торренты \\({}\\):*", total));
         for r in page_rows {
             // Данные уже в all_stats — никаких дополнительных lock'ов
-            let st   = all_stats.get(r.info_hash.as_str());
+            let st = all_stats.get(r.info_hash.as_str());
             let icon = torrent_icon(st, &r.status);
             let name = r.name.as_deref().unwrap_or(&r.info_hash);
             let name = &name[..name.len().min(26)];
-            let pct  = st.filter(|s| !s.is_seed && r.status == "active")
+            let pct = st
+                .filter(|s| !s.is_seed && r.status == "active")
                 .map(|s| format!(" {:.0}%", s.progress * 100.0))
                 .unwrap_or_default();
             rows.push(vec![btn(
@@ -965,19 +1098,30 @@ async fn render_list(app: &AppState, bot: &Bot, uid: i64) {
     if pages > 1 {
         let mut nav: Row = Vec::new();
         if sess.list_page > 0 {
-            nav.push(btn(format!("◀ {}", sess.list_page),
-                format!("lpage:{}", sess.list_page - 1)));
+            nav.push(btn(
+                format!("◀ {}", sess.list_page),
+                format!("lpage:{}", sess.list_page - 1),
+            ));
         }
         nav.push(btn(format!("{}/{}", sess.list_page + 1, pages), "noop"));
         if sess.list_page + 1 < pages {
-            nav.push(btn(format!("{} ▶", sess.list_page + 2),
-                format!("lpage:{}", sess.list_page + 1)));
+            nav.push(btn(
+                format!("{} ▶", sess.list_page + 2),
+                format!("lpage:{}", sess.list_page + 1),
+            ));
         }
         rows.push(nav);
     }
-    rows.push(vec![btn("➕ Добавить", "add"), btn("⚙️ Настройки", "settings")]);
+    rows.push(vec![
+        btn("➕ Добавить", "add"),
+        btn("⚙️ Настройки", "settings"),
+    ]);
 
-    let text = if lines.is_empty() { "*Список торрентов*".into() } else { lines.join("\n") };
+    let text = if lines.is_empty() {
+        "*Список торрентов*".into()
+    } else {
+        lines.join("\n")
+    };
     send_or_edit(bot, uid, &mut sess, &text, kb(rows)).await;
     put_sess(&app.sessions, uid, sess);
 }
@@ -986,13 +1130,15 @@ async fn render_torrent(app: &AppState, bot: &Bot, uid: i64, ih: &str) {
     let mut sess = get_sess(&app.sessions, uid);
     let row = match app.db.get_torrent(ih).await {
         Some(r) => r,
-        None    => { return render_list(app, bot, uid).await; }
+        None => {
+            return render_list(app, bot, uid).await;
+        }
     };
-    let st       = app.engine.live_stats(ih);
-    let icon     = torrent_icon(st.as_ref(), &row.status);
-    let name     = row.name.as_deref().unwrap_or(ih);
+    let st = app.engine.live_stats(ih);
+    let icon = torrent_icon(st.as_ref(), &row.status);
+    let name = row.name.as_deref().unwrap_or(ih);
     let size_str = fmt_size(row.size as u64);
-    let pin_btn  = if sess.pinned_hash.as_deref() == Some(ih) {
+    let pin_btn = if sess.pinned_hash.as_deref() == Some(ih) {
         btn("📌 Открепить", "unpin")
     } else {
         btn("📌 Закрепить", format!("pin:{}", ih))
@@ -1007,9 +1153,13 @@ async fn render_torrent(app: &AppState, bot: &Bot, uid: i64, ih: &str) {
         let (tdl, tul) = app.db.get_torrent_traffic(ih).await;
         let txt = format!(
             "{} *{}*\nРазмер: {}\n{}\nСостояние: `{}`\n📥 `{}` \\| 📤 `{}`",
-            icon, md(name), md(&size_str),
-            md(&fmt_progress(s)), md(&s.state_str),
-            md(&fmt_size(tdl as u64)), md(&fmt_size(tul as u64)),
+            icon,
+            md(name),
+            md(&size_str),
+            md(&fmt_progress(s)),
+            md(&s.state_str),
+            md(&fmt_size(tdl as u64)),
+            md(&fmt_size(tul as u64)),
         );
         let kb_ = kb(vec![
             vec![pause_btn, btn("🗑 Удалить", format!("del_confirm:{}", ih))],
@@ -1022,12 +1172,18 @@ async fn render_torrent(app: &AppState, bot: &Bot, uid: i64, ih: &str) {
         let (tdl, tul) = app.db.get_torrent_traffic(ih).await;
         let txt = format!(
             "{} *{}*\nРазмер: {}\nСтатус: `{}`\n📥 `{}` \\| 📤 `{}`",
-            icon, md(name), md(&size_str), md(&row.status),
-            md(&fmt_size(tdl as u64)), md(&fmt_size(tul as u64)),
+            icon,
+            md(name),
+            md(&size_str),
+            md(&row.status),
+            md(&fmt_size(tdl as u64)),
+            md(&fmt_size(tul as u64)),
         );
         let kb_ = kb(vec![
-            vec![btn("🔄 Докачать", format!("files:{}", ih)),
-                 btn("🗑 Удалить",  format!("del_confirm:{}", ih))],
+            vec![
+                btn("🔄 Докачать", format!("files:{}", ih)),
+                btn("🗑 Удалить", format!("del_confirm:{}", ih)),
+            ],
             vec![pin_btn],
             vec![btn("📂 Открыть папку", format!("open_folder:{}", ih))],
             vec![btn("◀️ Список", "list")],
@@ -1042,34 +1198,45 @@ async fn render_files(app: &AppState, bot: &Bot, uid: i64, ih: &str, page: usize
     let mut sess = get_sess(&app.sessions, uid);
     let row = match app.db.get_torrent(ih).await {
         Some(r) => r,
-        None    => { return render_list(app, bot, uid).await; }
+        None => {
+            return render_list(app, bot, uid).await;
+        }
     };
     if sess.files_ih.as_deref() != Some(ih) {
-        sess.selected  = HashSet::new();
-        sess.files_ih  = Some(ih.to_string());
+        sess.selected = HashSet::new();
+        sess.files_ih = Some(ih.to_string());
         sess.file_page = 0;
     }
     let files = app.db.get_files(row.id).await;
     if sess.selected.is_empty() && files.iter().any(|f| f.is_selected()) {
-        sess.selected = files.iter().filter(|f| f.is_selected())
-            .map(|f| f.idx_usize()).collect();
+        sess.selected = files
+            .iter()
+            .filter(|f| f.is_selected())
+            .map(|f| f.idx_usize())
+            .collect();
     }
-    let total  = files.len();
-    let ps     = app.cfg.files_page_size;
-    let pages  = ((total + ps - 1) / ps).max(1);
-    let page   = page.min(pages - 1);
+    let total = files.len();
+    let ps = app.cfg.files_page_size;
+    let pages = ((total + ps - 1) / ps).max(1);
+    let page = page.min(pages - 1);
     sess.file_page = page;
-    let slice  = &files[page * ps .. ((page + 1) * ps).min(total)];
+    let slice = &files[page * ps..((page + 1) * ps).min(total)];
 
     let mut lines = vec![format!(
         "*📁 Файлы \\— {}*  \\(стр\\. {}/{}\\)\nВыберите что скачивать:\n",
-        md(&ih[..12.min(ih.len())]), page + 1, pages,
+        md(&ih[..12.min(ih.len())]),
+        page + 1,
+        pages,
     )];
     let mut rows: Vec<Row> = Vec::new();
 
     for f in slice {
-        let idx   = f.idx_usize();
-        let mark  = if sess.selected.contains(&idx) { "☑️" } else { "⬜️" };
+        let idx = f.idx_usize();
+        let mark = if sess.selected.contains(&idx) {
+            "☑️"
+        } else {
+            "⬜️"
+        };
         let fname = std::path::Path::new(&f.path)
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -1089,25 +1256,35 @@ async fn render_files(app: &AppState, bot: &Bot, uid: i64, ih: &str, page: usize
     if pages > 1 {
         let mut nav: Row = Vec::new();
         if page > 0 {
-            nav.push(btn(format!("◀ стр.{}", page),
-                format!("fpage:{}:{}", ih, page - 1)));
+            nav.push(btn(
+                format!("◀ стр.{}", page),
+                format!("fpage:{}:{}", ih, page - 1),
+            ));
         }
         if page + 1 < pages {
-            nav.push(btn(format!("стр.{} ▶", page + 2),
-                format!("fpage:{}:{}", ih, page + 1)));
+            nav.push(btn(
+                format!("стр.{} ▶", page + 2),
+                format!("fpage:{}:{}", ih, page + 1),
+            ));
         }
-        if !nav.is_empty() { rows.push(nav); }
+        if !nav.is_empty() {
+            rows.push(nav);
+        }
     }
 
     let all_idx: HashSet<usize> = files.iter().map(|f| f.idx_usize()).collect();
     let all_sel = sess.selected == all_idx;
     rows.push(vec![btn(
-        if all_sel { "☑️ Снять всё" } else { "☑️ Выбрать ВСЕ" },
+        if all_sel {
+            "☑️ Снять всё"
+        } else {
+            "☑️ Выбрать ВСЕ"
+        },
         format!("fall:{}", ih),
     )]);
     rows.push(vec![
         btn("✅ Apply & Start", format!("fapply:{}", ih)),
-        btn("◀️ Назад",         format!("torrent:{}", ih)),
+        btn("◀️ Назад", format!("torrent:{}", ih)),
     ]);
 
     send_or_edit(bot, uid, &mut sess, &lines.join("\n"), kb(rows)).await;
@@ -1120,18 +1297,19 @@ async fn render_stats(app: &AppState, bot: &Bot, uid: i64) {
     let (done, active, error) = app.db.torrent_counts().await;
     let total = done + active + error;
 
-    let dl_day   = app.db.sum_traffic("dl", 1).await;
-    let dl_week  = app.db.sum_traffic("dl", 7).await;
+    let dl_day = app.db.sum_traffic("dl", 1).await;
+    let dl_week = app.db.sum_traffic("dl", 7).await;
     let dl_month = app.db.sum_traffic("dl", 30).await;
-    let ul_day   = app.db.sum_traffic("ul", 1).await;
-    let ul_week  = app.db.sum_traffic("ul", 7).await;
+    let ul_day = app.db.sum_traffic("ul", 1).await;
+    let ul_week = app.db.sum_traffic("ul", 7).await;
     let ul_month = app.db.sum_traffic("ul", 30).await;
 
     let strangers = app.db.stranger_stats(30).await;
-    let stranger_lines: Vec<String> = strangers.iter()
-            .take(7)
-            .map(|(day, cnt)| format!("  `{}` — {} запр\\.", md(day), cnt))
-            .collect();
+    let stranger_lines: Vec<String> = strangers
+        .iter()
+        .take(7)
+        .map(|(day, cnt)| format!("  `{}` — {} запр\\.", md(day), cnt))
+        .collect();
     let stranger_total: i64 = strangers.iter().map(|(_, c)| c).sum();
 
     let stranger_block = if stranger_lines.is_empty() {
@@ -1162,20 +1340,46 @@ async fn render_stats(app: &AppState, bot: &Bot, uid: i64) {
 
 async fn render_settings(app: &AppState, bot: &Bot, uid: i64) {
     let mut sess = get_sess(&app.sessions, uid);
-    let dl: u64 = app.db.get_setting("dl_limit", "0").await.parse().unwrap_or(0);
-    let ul: u64 = app.db.get_setting("ul_limit", "0").await.parse().unwrap_or(0);
+    let dl: u64 = app
+        .db
+        .get_setting("dl_limit", "0")
+        .await
+        .parse()
+        .unwrap_or(0);
+    let ul: u64 = app
+        .db
+        .get_setting("ul_limit", "0")
+        .await
+        .parse()
+        .unwrap_or(0);
     let text = format!(
         "*⚙️ Настройки скорости*\n\nDownload: `{}`\nUpload:   `{}`\n\n_Выберите лимит:_",
-        if dl == 0 { "unlimited".into() } else { md(&fmt_speed(dl as f64)) },
-        if ul == 0 { "unlimited".into() } else { md(&fmt_speed(ul as f64)) },
+        if dl == 0 {
+            "unlimited".into()
+        } else {
+            md(&fmt_speed(dl as f64))
+        },
+        if ul == 0 {
+            "unlimited".into()
+        } else {
+            md(&fmt_speed(ul as f64))
+        },
     );
     let reply = kb(vec![
-        vec![btn("DL: ∞","set_dl:0"), btn("DL: 512K","set_dl:524288"),
-             btn("DL: 1M","set_dl:1048576"), btn("DL: 5M","set_dl:5242880")],
-        vec![btn("UL: ∞","set_ul:0"), btn("UL: 64K","set_ul:65536"),
-             btn("UL: 256K","set_ul:262144"), btn("UL: 1M","set_ul:1048576")],
-        vec![btn("📊 Статистика","stats")],
-        vec![btn("◀️ Назад","list")],
+        vec![
+            btn("DL: ∞", "set_dl:0"),
+            btn("DL: 512K", "set_dl:524288"),
+            btn("DL: 1M", "set_dl:1048576"),
+            btn("DL: 5M", "set_dl:5242880"),
+        ],
+        vec![
+            btn("UL: ∞", "set_ul:0"),
+            btn("UL: 64K", "set_ul:65536"),
+            btn("UL: 256K", "set_ul:262144"),
+            btn("UL: 1M", "set_ul:1048576"),
+        ],
+        vec![btn("📊 Статистика", "stats")],
+        vec![btn("◀️ Назад", "list")],
     ]);
     send_or_edit(bot, uid, &mut sess, &text, reply).await;
     put_sess(&app.sessions, uid, sess);
@@ -1209,8 +1413,14 @@ async fn on_document(bot: Bot, msg: Message, app: AppState) -> Hr {
         return Ok(());
     }
     let doc = match msg.document() {
-        Some(d) if d.file_name.as_deref()
-            .map(|n| n.ends_with(".torrent")).unwrap_or(false) => d,
+        Some(d)
+            if d.file_name
+                .as_deref()
+                .map(|n| n.ends_with(".torrent"))
+                .unwrap_or(false) =>
+        {
+            d
+        }
         _ => return Ok(()),
     };
     let mut buf = Vec::new();
@@ -1220,16 +1430,27 @@ async fn on_document(bot: Bot, msg: Message, app: AppState) -> Hr {
     let mut s = get_sess(&app.sessions, uid);
     match app.engine.add_torrent_bytes(&buf).await {
         Ok(ih) => {
-            s.screen = Screen::Files; s.current_hash = Some(ih.clone());
-            s.files_ih = Some(ih.clone()); s.selected = HashSet::new(); s.file_page = 0;
+            s.screen = Screen::Files;
+            s.current_hash = Some(ih.clone());
+            s.files_ih = Some(ih.clone());
+            s.selected = HashSet::new();
+            s.file_page = 0;
             put_sess(&app.sessions, uid, s);
             render_files(&app, &bot, uid, &ih, 0).await;
         }
         Err(e) => {
             let estr = e.to_string();
-            send_or_edit(&bot, uid, &mut s,
-                &format!("❌ *Ошибка добавления*\n`{}`", md(&estr[..estr.len().min(80)])),
-                back_kb()).await;
+            send_or_edit(
+                &bot,
+                uid,
+                &mut s,
+                &format!(
+                    "❌ *Ошибка добавления*\n`{}`",
+                    md(&estr[..estr.len().min(80)])
+                ),
+                back_kb(),
+            )
+            .await;
             put_sess(&app.sessions, uid, s);
         }
     }
@@ -1237,7 +1458,7 @@ async fn on_document(bot: Bot, msg: Message, app: AppState) -> Hr {
 }
 
 async fn on_text(bot: Bot, msg: Message, app: AppState) -> Hr {
-    let uid  = msg.chat.id.0;
+    let uid = msg.chat.id.0;
     if !app.allowed(uid) {
         warn!(uid = uid, "stranger text");
         app.db.inc_stranger().await;
@@ -1251,11 +1472,15 @@ async fn on_text(bot: Bot, msg: Message, app: AppState) -> Hr {
         s.screen = Screen::MagnetWait;
         s.current_hash = Some(ih);
         s.magnet_added = Some(Instant::now());
-        send_or_edit(&bot, uid, &mut s,
+        send_or_edit(
+            &bot,
+            uid,
+            &mut s,
             "⏳ *Получение метаданных по Magnet\\.\\.\\.* \n_Пожалуйста, подождите_",
-            cancel_kb()).await;
+            cancel_kb(),
+        )
+        .await;
         put_sess(&app.sessions, uid, s);
-
     } else if text.starts_with("http://") || text.starts_with("https://") {
         let mut s = get_sess(&app.sessions, uid);
         match reqwest::get(&text).await {
@@ -1263,26 +1488,37 @@ async fn on_text(bot: Bot, msg: Message, app: AppState) -> Hr {
                 let bytes = r.bytes().await?.to_vec();
                 match app.engine.add_torrent_bytes(&bytes).await {
                     Ok(ih) => {
-                        s.screen = Screen::Files; s.current_hash = Some(ih.clone());
-                        s.files_ih = Some(ih.clone()); s.selected = HashSet::new();
+                        s.screen = Screen::Files;
+                        s.current_hash = Some(ih.clone());
+                        s.files_ih = Some(ih.clone());
+                        s.selected = HashSet::new();
                         s.file_page = 0;
                         put_sess(&app.sessions, uid, s);
                         render_files(&app, &bot, uid, &ih, 0).await;
                     }
                     Err(e) => {
                         let estr = e.to_string();
-                        send_or_edit(&bot, uid, &mut s,
-                            &format!("❌ *Ошибка*\n`{}`",
-                                md(&estr[..estr.len().min(80)])),
-                            back_kb()).await;
+                        send_or_edit(
+                            &bot,
+                            uid,
+                            &mut s,
+                            &format!("❌ *Ошибка*\n`{}`", md(&estr[..estr.len().min(80)])),
+                            back_kb(),
+                        )
+                        .await;
                         put_sess(&app.sessions, uid, s);
                     }
                 }
             }
             _ => {
-                send_or_edit(&bot, uid, &mut s,
+                send_or_edit(
+                    &bot,
+                    uid,
+                    &mut s,
                     "❌ *Не удалось скачать \\.torrent по ссылке*",
-                    back_kb()).await;
+                    back_kb(),
+                )
+                .await;
                 put_sess(&app.sessions, uid, s);
             }
         }
@@ -1304,68 +1540,95 @@ async fn on_callback(bot: Bot, cb: CallbackQuery, app: AppState) -> Hr {
 
     match data {
         "list" => {
-            s.screen = Screen::List; put_sess(&app.sessions, uid, s);
+            s.screen = Screen::List;
+            put_sess(&app.sessions, uid, s);
             render_list(&app, &bot, uid).await;
         }
         "settings" => {
-            s.screen = Screen::Settings; put_sess(&app.sessions, uid, s);
+            s.screen = Screen::Settings;
+            put_sess(&app.sessions, uid, s);
             render_settings(&app, &bot, uid).await;
         }
         "add" => {
             s.screen = Screen::Add;
-            send_or_edit(&bot, uid, &mut s,
+            send_or_edit(
+                &bot,
+                uid,
+                &mut s,
                 "*➕ Добавить торрент*\n\nОтправьте `\\.torrent` файл или Magnet\\-ссылку:",
-                cancel_kb()).await;
+                cancel_kb(),
+            )
+            .await;
             put_sess(&app.sessions, uid, s);
         }
-        "noop"  => { put_sess(&app.sessions, uid, s); }
+        "noop" => {
+            put_sess(&app.sessions, uid, s);
+        }
         "unpin" => {
-            s.pinned_hash = None; put_sess(&app.sessions, uid, s);
+            s.pinned_hash = None;
+            put_sess(&app.sessions, uid, s);
             render_list(&app, &bot, uid).await;
         }
         d if d.starts_with("torrent:") => {
             let ih = d[8..].to_string();
-            s.screen = Screen::Torrent; s.current_hash = Some(ih.clone());
+            s.screen = Screen::Torrent;
+            s.current_hash = Some(ih.clone());
             put_sess(&app.sessions, uid, s);
             render_torrent(&app, &bot, uid, &ih).await;
         }
         d if d.starts_with("pin:") => {
             let ih = d[4..].to_string();
-            s.pinned_hash = Some(ih.clone()); put_sess(&app.sessions, uid, s);
+            s.pinned_hash = Some(ih.clone());
+            put_sess(&app.sessions, uid, s);
             render_torrent(&app, &bot, uid, &ih).await;
         }
         d if d.starts_with("pause:") => {
             let ih = d[6..].to_string();
-            app.engine.pause(&ih).await; put_sess(&app.sessions, uid, s);
+            app.engine.pause(&ih).await;
+            put_sess(&app.sessions, uid, s);
             render_torrent(&app, &bot, uid, &ih).await;
         }
         d if d.starts_with("resume:") => {
             let ih = d[7..].to_string();
-            app.engine.resume(&ih).await; put_sess(&app.sessions, uid, s);
+            app.engine.resume(&ih).await;
+            put_sess(&app.sessions, uid, s);
             render_torrent(&app, &bot, uid, &ih).await;
         }
         d if d.starts_with("del_confirm:") => {
-            let ih   = d[12..].to_string();
-            let name = app.db.get_torrent(&ih).await
+            let ih = d[12..].to_string();
+            let name = app
+                .db
+                .get_torrent(&ih)
+                .await
                 .and_then(|r| r.name)
                 .unwrap_or_else(|| ih[..12.min(ih.len())].to_string());
             s.screen = Screen::DelConfirm;
-            send_or_edit(&bot, uid, &mut s,
+            send_or_edit(
+                &bot,
+                uid,
+                &mut s,
                 &format!("*🗑 Удалить торрент?*\n`{}`", md(&name)),
                 kb(vec![
-                    vec![btn("Оставить файлы", format!("del:{}:0", ih)),
-                         btn("Удалить с файлами", format!("del:{}:1", ih))],
+                    vec![
+                        btn("Оставить файлы", format!("del:{}:0", ih)),
+                        btn("Удалить с файлами", format!("del:{}:1", ih)),
+                    ],
                     vec![btn("Отмена", format!("torrent:{}", ih))],
-                ])).await;
+                ]),
+            )
+            .await;
             put_sess(&app.sessions, uid, s);
         }
         d if d.starts_with("del:") => {
             let parts: Vec<&str> = d.splitn(3, ':').collect();
             if parts.len() == 3 {
-                let ih = parts[1]; let del_files = parts[2] == "1";
+                let ih = parts[1];
+                let del_files = parts[2] == "1";
                 app.engine.remove(ih, del_files).await;
                 app.db.set_status(ih, "removed").await;
-                if s.pinned_hash.as_deref() == Some(ih) { s.pinned_hash = None; }
+                if s.pinned_hash.as_deref() == Some(ih) {
+                    s.pinned_hash = None;
+                }
                 s.screen = Screen::List;
             }
             put_sess(&app.sessions, uid, s);
@@ -1373,24 +1636,29 @@ async fn on_callback(bot: Bot, cb: CallbackQuery, app: AppState) -> Hr {
         }
         d if d.starts_with("files:") => {
             let ih = d[6..].to_string();
-            s.screen = Screen::Files; s.selected = HashSet::new();
-            s.files_ih = Some(ih.clone()); s.file_page = 0;
+            s.screen = Screen::Files;
+            s.selected = HashSet::new();
+            s.files_ih = Some(ih.clone());
+            s.file_page = 0;
             put_sess(&app.sessions, uid, s);
             render_files(&app, &bot, uid, &ih, 0).await;
         }
         d if d.starts_with("fpage:") => {
             let mut it = d[6..].splitn(2, ':');
-            let ih   = it.next().unwrap_or("").to_string();
+            let ih = it.next().unwrap_or("").to_string();
             let page = it.next().and_then(|p| p.parse().ok()).unwrap_or(0);
             put_sess(&app.sessions, uid, s);
             render_files(&app, &bot, uid, &ih, page).await;
         }
         d if d.starts_with("ftoggle:") => {
             let mut it = d[8..].splitn(2, ':');
-            let ih  = it.next().unwrap_or("").to_string();
+            let ih = it.next().unwrap_or("").to_string();
             let idx: usize = it.next().and_then(|i| i.parse().ok()).unwrap_or(0);
-            if s.selected.contains(&idx) { s.selected.remove(&idx); }
-            else { s.selected.insert(idx); }
+            if s.selected.contains(&idx) {
+                s.selected.remove(&idx);
+            } else {
+                s.selected.insert(idx);
+            }
             let page = s.file_page;
             put_sess(&app.sessions, uid, s);
             render_files(&app, &bot, uid, &ih, page).await;
@@ -1400,7 +1668,11 @@ async fn on_callback(bot: Bot, cb: CallbackQuery, app: AppState) -> Hr {
             if let Some(r) = app.db.get_torrent(&ih).await {
                 let files = app.db.get_files(r.id).await;
                 let all: HashSet<usize> = files.iter().map(|f| f.idx_usize()).collect();
-                s.selected = if s.selected == all { HashSet::new() } else { all };
+                s.selected = if s.selected == all {
+                    HashSet::new()
+                } else {
+                    all
+                };
             }
             let page = s.file_page;
             put_sess(&app.sessions, uid, s);
@@ -1409,31 +1681,41 @@ async fn on_callback(bot: Bot, cb: CallbackQuery, app: AppState) -> Hr {
         d if d.starts_with("fapply:") => {
             let ih = d[7..].to_string();
             if s.selected.is_empty() {
-                send_or_edit(&bot, uid, &mut s,
+                send_or_edit(
+                    &bot,
+                    uid,
+                    &mut s,
                     "⚠️ *Выберите хотя бы один файл*",
-                    kb(vec![vec![btn("◀️ Назад", format!("files:{}", ih))]])).await;
+                    kb(vec![vec![btn("◀️ Назад", format!("files:{}", ih))]]),
+                )
+                .await;
                 put_sess(&app.sessions, uid, s);
                 return Ok(());
             }
             let selected = s.selected.clone();
             match app.engine.apply_file_selection(&ih, &selected).await {
                 Ok(_) => {
-                    s.screen = Screen::Torrent; put_sess(&app.sessions, uid, s);
+                    s.screen = Screen::Torrent;
+                    put_sess(&app.sessions, uid, s);
                     render_torrent(&app, &bot, uid, &ih).await;
                 }
                 Err(e) => {
                     let estr = e.to_string();
-                    send_or_edit(&bot, uid, &mut s,
-                        &format!("❌ *Ошибка*\n`{}`",
-                            md(&estr[..estr.len().min(80)])),
-                        back_kb()).await;
+                    send_or_edit(
+                        &bot,
+                        uid,
+                        &mut s,
+                        &format!("❌ *Ошибка*\n`{}`", md(&estr[..estr.len().min(80)])),
+                        back_kb(),
+                    )
+                    .await;
                     put_sess(&app.sessions, uid, s);
                 }
             }
         }
         d if d.starts_with("lpage:") => {
             s.list_page = d[6..].parse().unwrap_or(0);
-            s.screen    = Screen::List;
+            s.screen = Screen::List;
             put_sess(&app.sessions, uid, s);
             render_list(&app, &bot, uid).await;
         }
@@ -1452,32 +1734,46 @@ async fn on_callback(bot: Bot, cb: CallbackQuery, app: AppState) -> Hr {
         d if d.starts_with("open_folder:") => {
             let ih = d[12..].to_string();
             // Находим папку торрента: либо save_path из БД, либо download_dir
-            let folder = app.db.get_torrent(&ih).await
+            let folder = app
+                .db
+                .get_torrent(&ih)
+                .await
                 .and_then(|r| r.save_path)
                 .unwrap_or_else(|| app.cfg.download_dir.to_string_lossy().to_string());
             let fm = app.cfg.file_manager.clone();
             info!(file_manager=%fm, folder=%folder, "Открываем папку");
-            match tokio::process::Command::new(&fm)
-                .arg(&folder)
-                .spawn()
-            {
-                Ok(_)  => {
-                    send_or_edit(&bot, uid, &mut s,
-                        &format!("📂 Открываю `{}` в `{}`",
-                            md(&folder), md(&fm)),
-                        back_kb()).await;
+            match tokio::process::Command::new(&fm).arg(&folder).spawn() {
+                Ok(_) => {
+                    send_or_edit(
+                        &bot,
+                        uid,
+                        &mut s,
+                        &format!("📂 Открываю `{}` в `{}`", md(&folder), md(&fm)),
+                        back_kb(),
+                    )
+                    .await;
                 }
                 Err(e) => {
                     error!(file_manager=%fm, err=%e, "Не удалось запустить файловый менеджер");
-                    send_or_edit(&bot, uid, &mut s,
-                        &format!("❌ Не удалось запустить `{}`\n`{}`",
-                            md(&fm), md(&e.to_string())),
-                        back_kb()).await;
+                    send_or_edit(
+                        &bot,
+                        uid,
+                        &mut s,
+                        &format!(
+                            "❌ Не удалось запустить `{}`\n`{}`",
+                            md(&fm),
+                            md(&e.to_string())
+                        ),
+                        back_kb(),
+                    )
+                    .await;
                 }
             }
             put_sess(&app.sessions, uid, s);
         }
-        _ => { put_sess(&app.sessions, uid, s); }
+        _ => {
+            put_sess(&app.sessions, uid, s);
+        }
     }
     Ok(())
 }
@@ -1488,7 +1784,7 @@ async fn on_callback(bot: Bot, cb: CallbackQuery, app: AppState) -> Hr {
 
 async fn progress_loop(bot: Bot, app: AppState) {
     let interval = app.cfg.update_interval;
-    let timeout  = app.cfg.magnet_timeout;
+    let timeout = app.cfg.magnet_timeout;
 
     loop {
         tokio::time::sleep(interval).await;
@@ -1518,44 +1814,101 @@ async fn progress_loop(bot: Bot, app: AppState) {
         for uid in uids {
             let sess = get_sess(&app.sessions, uid);
             if sess.screen.no_auto_update() {
-                if sess.screen != Screen::MagnetWait { continue; }
-                let ih = match &sess.current_hash { Some(h) => h.clone(), None => continue };
-                let elapsed = sess.magnet_added
-                    .map(|t| t.elapsed()).unwrap_or(Duration::ZERO);
+                if sess.screen != Screen::MagnetWait {
+                    continue;
+                }
+                let ih = match &sess.current_hash {
+                    Some(h) => h.clone(),
+                    None => continue,
+                };
+                let elapsed = sess
+                    .magnet_added
+                    .map(|t| t.elapsed())
+                    .unwrap_or(Duration::ZERO);
 
                 if elapsed > timeout {
                     app.engine.remove(&ih, false).await;
                     app.db.set_error(&ih, "metadata_timeout").await;
                     let mut s = get_sess(&app.sessions, uid);
                     s.screen = Screen::List;
-                    send_or_edit(&bot, uid, &mut s,
-                        &format!("⏱ *Таймаут метаданных* \\({}с\\)\n_Торрент не ответил_",
-                            elapsed.as_secs()),
-                        back_kb()).await;
+                    send_or_edit(
+                        &bot,
+                        uid,
+                        &mut s,
+                        &format!(
+                            "⏱ *Таймаут метаданных* \\({}с\\)\n_Торрент не ответил_",
+                            elapsed.as_secs()
+                        ),
+                        back_kb(),
+                    )
+                    .await;
                     put_sess(&app.sessions, uid, s);
                     continue;
                 }
 
                 if let Some(row) = app.db.get_torrent(&ih).await {
-                    if app.db.count_files(row.id).await > 0 {
-                        let mut s = get_sess(&app.sessions, uid);
-                        s.screen = Screen::Files;
-                        s.files_ih = Some(ih.clone());
-                        s.selected = HashSet::new();
-                        s.file_page = 0;
-                        put_sess(&app.sessions, uid, s);
-                        render_files(&app, &bot, uid, &ih, 0).await;
-                        continue;
+                    if app.db.count_files(row.id).await == 0 {
+                        if let Some(handle) = app.engine.handles.get(&ih) {
+                            let extracted = handle.with_metadata(|meta| {
+                                let name = meta
+                                    .name
+                                    .clone()
+                                    .unwrap_or_else(|| ih[..8.min(ih.len())].to_string());
+                                let total: i64 = meta
+                                    .info
+                                    .iter_file_details()
+                                    .map(|it| it.map(|d| d.len as i64).sum::<i64>())
+                                    .unwrap_or(0);
+                                let files: Vec<FileInfo> = meta
+                                    .info
+                                    .iter_file_details()
+                                    .map(|it| {
+                                        it.enumerate()
+                                            .map(|(i, d)| FileInfo {
+                                                idx: i,
+                                                path: d
+                                                    .filename
+                                                    .to_string()
+                                                    .unwrap_or_else(|_| format!("file_{}", i)),
+                                                size: d.len as u64,
+                                            })
+                                            .collect::<Vec<_>>()
+                                    })
+                                    .unwrap_or_default();
+                                (name, total, files)
+                            });
+
+                            if let Ok((name, total, files)) = extracted {
+                                if !files.is_empty() {
+                                    app.db.update_meta(&ih, &name, total).await;
+                                    app.db.store_files(row.id, &files).await;
+                                    info!(
+                                        "Magnet метадані отримано: {} ({} файлів)",
+                                        name,
+                                        files.len()
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
 
                 let secs = elapsed.as_secs();
                 let dots = "\\.".repeat((secs % 3) as usize + 1);
                 let mut s = get_sess(&app.sessions, uid);
-                send_or_edit(&bot, uid, &mut s,
-                    &format!("⏳ *Получение метаданных{}*\n_Ждём {}с / {}с_",
-                        dots, secs, timeout.as_secs()),
-                    cancel_kb()).await;
+                send_or_edit(
+                    &bot,
+                    uid,
+                    &mut s,
+                    &format!(
+                        "⏳ *Получение метаданных{}*\n_Ждём {}с / {}с_",
+                        dots,
+                        secs,
+                        timeout.as_secs()
+                    ),
+                    cancel_kb(),
+                )
+                .await;
                 put_sess(&app.sessions, uid, s);
                 continue;
             }
@@ -1589,17 +1942,16 @@ async fn progress_loop(bot: Bot, app: AppState) {
 async fn main() -> Result<()> {
     // RUST_LOG управляет уровнем.
     // Дефолт: свои логи INFO, шумные крейты на WARN/ERROR
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| {
-            "info,librqbit=warn,hyper=warn,hyper_util=warn,reqwest=warn,teloxide=warn,sqlx=warn,h2=warn"
-                .parse()
-                .unwrap()
-        });
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        "info,librqbit=warn,hyper=warn,hyper_util=warn,reqwest=warn,teloxide=warn,sqlx=warn,h2=warn"
+            .parse()
+            .unwrap()
+    });
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_target(true)      // показывает модуль-источник
+        .with_target(true) // показывает модуль-источник
         .with_level(true)
-        .compact()              // однострочный формат
+        .compact() // однострочный формат
         .init();
 
     let cfg = Arc::new(Config::from_env());
@@ -1616,7 +1968,7 @@ async fn main() -> Result<()> {
     info!("║ file_manager    : {}", cfg.file_manager);
     info!("╚══════════════════════════════════════════════╝");
 
-    let db  = Db::new(&cfg.db_path).await?;
+    let db = Db::new(&cfg.db_path).await?;
 
     info!("Инициализация torrent-движка...");
     let engine = Engine::new(db.clone(), cfg.clone()).await?;
@@ -1624,22 +1976,22 @@ async fn main() -> Result<()> {
     let sessions: Sessions = Arc::new(DashMap::new());
 
     let app = AppState {
-        engine:   engine.clone(),
-        db:       db.clone(),
+        engine: engine.clone(),
+        db: db.clone(),
         sessions: sessions.clone(),
-        cfg:      cfg.clone(),
+        cfg: cfg.clone(),
     };
 
     let bot = Bot::new(&cfg.bot_token);
     match bot.get_me().await {
-            Ok(me) => info!(
-                "✅ Подключились к боту: @{} (id: {}, name: {})",
-                me.username(),
-                me.id,
-                me.full_name(),
-            ),
-            Err(e) => error!("❌ Не удалось получить инфо о боте: {}", e),
-        }
+        Ok(me) => info!(
+            "✅ Подключились к боту: @{} (id: {}, name: {})",
+            me.username(),
+            me.id,
+            me.full_name(),
+        ),
+        Err(e) => error!("❌ Не удалось получить инфо о боте: {}", e),
+    }
     info!("Бот запущен.");
 
     {
@@ -1658,13 +2010,9 @@ async fn main() -> Result<()> {
                     .endpoint(on_start),
                 )
                 .branch(
-                    dptree::filter(|msg: Message| msg.document().is_some())
-                        .endpoint(on_document),
+                    dptree::filter(|msg: Message| msg.document().is_some()).endpoint(on_document),
                 )
-                .branch(
-                    dptree::filter(|msg: Message| msg.text().is_some())
-                        .endpoint(on_text),
-                ),
+                .branch(dptree::filter(|msg: Message| msg.text().is_some()).endpoint(on_text)),
         )
         .branch(Update::filter_callback_query().endpoint(on_callback));
 
